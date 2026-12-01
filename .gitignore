@@ -22,3 +22,11 @@ Thumbs.db
 
 # Java
 *.class
+
+# Local database exports and backups
+/current-schema.sql
+/*-backup.sql
+
+# Local debugging logs
+/flyway-debug.log
+/flyway-error.log

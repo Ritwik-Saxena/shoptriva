@@ -17,10 +17,15 @@ public interface StockReservationService {
 
     void commitForOrder(Long orderId);
 
-    boolean expireForOrder(Long orderId);
+    void commitForOrder(
+            Long orderId,
+            Instant eligibilityTime
+    );
 
     void releaseForOrder(
             Long orderId,
             ReservationStatus finalStatus
     );
+
+    boolean expireForOrder(Long orderId);
 }

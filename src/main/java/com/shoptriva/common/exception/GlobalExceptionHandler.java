@@ -252,4 +252,31 @@ public class GlobalExceptionHandler {
                 request.getRequestURI()
         );
     }
+    @ExceptionHandler(PaymentException.class)
+    public ResponseEntity<ApiErrorResponse> handlePaymentException(
+            PaymentException ex,
+            HttpServletRequest request
+    ) {
+
+        return buildResponse(
+                ex.getStatus(),
+                "PAYMENT_ERROR",
+                ex.getMessage(),
+                request.getRequestURI()
+        );
+    }
+
+    @ExceptionHandler(PaymentGatewayException.class)
+    public ResponseEntity<ApiErrorResponse> handlePaymentGatewayException(
+            PaymentGatewayException ex,
+            HttpServletRequest request
+    ) {
+
+        return buildResponse(
+                HttpStatus.BAD_GATEWAY,
+                "PAYMENT_GATEWAY_ERROR",
+                "Payment gateway operation could not be completed",
+                request.getRequestURI()
+        );
+    }
 }
