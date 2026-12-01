@@ -1,4 +1,3 @@
-
 package com.shoptriva.auth.security;
 
 import lombok.RequiredArgsConstructor;
@@ -68,6 +67,12 @@ public class SecurityConfig {
 
                         .requestMatchers("/api/auth/**")
                         .permitAll()
+
+                        // Razorpay local payment testing page
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/payment-test.html"
+                        ).permitAll()
 
                         .requestMatchers(
                                 HttpMethod.GET,
@@ -163,6 +168,29 @@ public class SecurityConfig {
                         ).denyAll()
 
                         // =====================================
+                        // CUSTOMER - PAYMENTS
+                        // =====================================
+
+                        // Initiate and verify payments
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/payments/initiate",
+                                "/api/payments/verify"
+                        ).hasRole("CUSTOMER")
+
+                        // Retrieve payment status
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/payments/{paymentId}"
+                        ).hasRole("CUSTOMER")
+
+                        // Reject unsupported payment operations
+                        .requestMatchers(
+                                "/api/payments",
+                                "/api/payments/**"
+                        ).denyAll()
+
+                        // =====================================
                         // INVENTORY - READ
                         // CUSTOMER + ADMIN
                         // =====================================
@@ -201,6 +229,17 @@ public class SecurityConfig {
                                 "/api/inventory",
                                 "/api/inventory/**"
                         ).denyAll()
+                                // Razorpay webhook authenticated using HMAC signature
+                                .requestMatchers(
+                                        HttpMethod.POST,
+                                        "/api/webhooks/razorpay"
+                                ).permitAll()
+
+// Reject all other webhook operations
+                                .requestMatchers(
+                                        "/api/webhooks",
+                                        "/api/webhooks/**"
+                                ).denyAll()
 
                         // =====================================
                         // FALLBACK - AUTHENTICATED USERS

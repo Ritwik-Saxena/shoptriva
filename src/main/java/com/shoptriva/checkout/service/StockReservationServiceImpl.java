@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 
 @Service
@@ -58,11 +59,13 @@ public class StockReservationServiceImpl
             );
         }
 
-        // Checkout already owns this newly inserted order's lock. Other callers
-        // must not append a reservation to an order that has been cancelled.
+        // Acquire order lock to prevent concurrent cancellation
         order = lockOrder(order.getId());
+
         if (order.getStatus() != OrderStatus.PENDING) {
-            throw new ReservationConflictException("A saved PENDING order is required");
+            throw new ReservationConflictException(
+                    "A saved PENDING order is required"
+            );
         }
 
         if (expiresAt == null
@@ -79,6 +82,7 @@ public class StockReservationServiceImpl
                         new InventoryNotFoundException(productId)
                 );
 
+        // Prevent duplicate reservations for the same product
         boolean alreadyExists = reservationRepository
                 .findByOrderIdAndInventoryId(
                         order.getId(),
@@ -102,7 +106,7 @@ public class StockReservationServiceImpl
             );
         }
 
-        // Reduce the available quantity
+        // Deduct available inventory during reservation
         inventory.setAvailableQuantity(
                 available - quantity
         );
@@ -119,7 +123,7 @@ public class StockReservationServiceImpl
         StockReservation saved =
                 reservationRepository.save(reservation);
 
-        // Forces the version-aware inventory update
+        // Force version-aware inventory update
         inventoryRepository.flush();
 
         return saved;
@@ -129,22 +133,59 @@ public class StockReservationServiceImpl
     // 2. COMMIT RESERVATIONS AFTER SUCCESSFUL PAYMENT
     // ==================================================
 
+    // Standard reservation commitment
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void commitForOrder(Long orderId) {
 
+        // Acquire lock before determining eligibility time
         Order order = lockOrder(orderId);
+
+        commitReservations(order, Instant.now());
+    }
+
+    // Payment-specific commitment using a consistent timestamp
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void commitForOrder(
+            Long orderId,
+            Instant eligibilityTime
+    ) {
+
+        Order order = lockOrder(orderId);
+
+        if (eligibilityTime == null
+                || eligibilityTime.isAfter(Instant.now())) {
+
+            throw new ReservationConflictException(
+                    "Invalid reservation eligibility time"
+            );
+        }
+
+        commitReservations(order, eligibilityTime);
+    }
+
+    // Shared commitment logic
+    private void commitReservations(
+            Order order,
+            Instant eligibilityTime
+    ) {
+
         if (order.getStatus() == OrderStatus.CANCELLED) {
-            throw new ReservationConflictException("Cancelled order reservations cannot be committed");
+
+            throw new ReservationConflictException(
+                    "Cancelled order reservations cannot be committed"
+            );
         }
 
         List<StockReservation> reservations =
-                getReservationsOrThrow(orderId);
+                getReservationsOrThrow(order.getId());
 
-        // Repeating an already successful commit is harmless
+        // Idempotency: repeated commitment is harmless
         boolean allCommitted = reservations.stream()
-                .allMatch(r ->
-                        r.getStatus() == ReservationStatus.COMMITTED
+                .allMatch(reservation ->
+                        reservation.getStatus()
+                                == ReservationStatus.COMMITTED
                 );
 
         if (allCommitted) {
@@ -152,12 +193,13 @@ public class StockReservationServiceImpl
         }
 
         if (order.getStatus() != OrderStatus.PENDING) {
-            throw new ReservationConflictException("Order reservations cannot be committed");
+
+            throw new ReservationConflictException(
+                    "Order reservations cannot be committed"
+            );
         }
 
-        Instant now = Instant.now();
-
-        // Validate all before modifying any reservation
+        // Validate all reservations before modifying any
         for (StockReservation reservation : reservations) {
 
             if (reservation.getStatus()
@@ -168,7 +210,9 @@ public class StockReservationServiceImpl
                 );
             }
 
-            if (!reservation.getExpiresAt().isAfter(now)) {
+            // Use the same timestamp as payment eligibility check
+            if (!reservation.getExpiresAt()
+                    .isAfter(eligibilityTime)) {
 
                 throw new ReservationConflictException(
                         "Reservation has expired"
@@ -176,13 +220,16 @@ public class StockReservationServiceImpl
             }
         }
 
+        // Commit all reservations
         for (StockReservation reservation : reservations) {
+
             reservation.setStatus(
                     ReservationStatus.COMMITTED
             );
         }
 
-        // No inventory deduction here!
+        // Inventory was already deducted during checkout.
+        // Do not deduct inventory again.
         reservationRepository.flush();
     }
 
@@ -206,24 +253,30 @@ public class StockReservationServiceImpl
         }
 
         Order order = lockOrder(orderId);
+
         List<StockReservation> reservations =
                 getReservationsOrThrow(orderId);
 
         boolean alreadyReleased = reservations.stream()
-                .allMatch(r -> r.getStatus() == finalStatus);
+                .allMatch(reservation ->
+                        reservation.getStatus() == finalStatus
+                );
 
-        // Idempotent: do not restore stock twice
+        // Idempotency: do not restore inventory twice
         if (alreadyReleased) {
             return;
         }
 
         if (order.getStatus() != OrderStatus.PENDING) {
-            throw new ReservationConflictException("Only pending orders can release reservations");
+
+            throw new ReservationConflictException(
+                    "Only pending orders can release reservations"
+            );
         }
 
         Instant now = Instant.now();
 
-        // Validate all reservations before restoring stock
+        // Validate all reservations before restoring inventory
         for (StockReservation reservation : reservations) {
 
             if (reservation.getStatus()
@@ -243,38 +296,98 @@ public class StockReservationServiceImpl
             }
         }
 
-        restoreStock(order, reservations, finalStatus);
+        restoreStock(
+                order,
+                reservations,
+                finalStatus
+        );
     }
 
-    @Override
-    @Transactional(isolation = Isolation.READ_COMMITTED, timeout = 30)
-    public boolean expireForOrder(Long orderId) {
-        Order order = lockOrder(orderId);
-        if (order.getStatus() != OrderStatus.PENDING) return false;
+    // ==================================================
+    // 4. EXPIRE RESERVATIONS
+    // ==================================================
 
-        List<StockReservation> reservations = getReservationsOrThrow(orderId);
-        Instant now = Instant.now();
-        if (reservations.stream().anyMatch(reservation ->
-                reservation.getStatus() != ReservationStatus.RESERVED
-                        || reservation.getExpiresAt().isAfter(now))) {
+    @Override
+    @Transactional(
+            isolation = Isolation.READ_COMMITTED,
+            timeout = 30
+    )
+    public boolean expireForOrder(Long orderId) {
+
+        Order order = lockOrder(orderId);
+
+        // Confirmed or cancelled orders cannot expire
+        if (order.getStatus() != OrderStatus.PENDING) {
             return false;
         }
 
-        restoreStock(order, reservations, ReservationStatus.EXPIRED);
+        List<StockReservation> reservations =
+                getReservationsOrThrow(orderId);
+
+        Instant now = Instant.now();
+
+        boolean cannotExpire = reservations.stream()
+                .anyMatch(reservation ->
+
+                        reservation.getStatus()
+                                != ReservationStatus.RESERVED
+
+                                || reservation.getExpiresAt()
+                                .isAfter(now)
+                );
+
+        if (cannotExpire) {
+            return false;
+        }
+
+        // Restore inventory and cancel the expired order
+        restoreStock(
+                order,
+                reservations,
+                ReservationStatus.EXPIRED
+        );
+
         return true;
     }
 
+    // ==================================================
+    // 5. ORDER LOCKING
+    // ==================================================
+
     private Order lockOrder(Long orderId) {
-        return orderRepository.findForReservationUpdate(orderId)
-                .orElseThrow(() -> new OrderNotFoundException(orderId));
+
+        // Pessimistic write lock prevents conflicting
+        // payment confirmation and reservation expiry
+        return orderRepository
+                .findForReservationUpdate(orderId)
+                .orElseThrow(() ->
+                        new OrderNotFoundException(orderId)
+                );
     }
 
-    private void restoreStock(Order order, List<StockReservation> reservations,
-                              ReservationStatus finalStatus) {
-        // Consistent inventory order reduces contention between multi-product orders.
-        reservations.sort(java.util.Comparator.comparing(r -> r.getInventory().getId()));
+    // ==================================================
+    // 6. RESTORE INVENTORY
+    // ==================================================
+
+    private void restoreStock(
+            Order order,
+            List<StockReservation> reservations,
+            ReservationStatus finalStatus
+    ) {
+
+        // Maintain consistent inventory update ordering
+        // to reduce deadlock risk
+        reservations.sort(
+                Comparator.comparing(
+                        reservation ->
+                                reservation.getInventory().getId()
+                )
+        );
+
         for (StockReservation reservation : reservations) {
+
             Inventory inventory = reservation.getInventory();
+
             int restoredQuantity = QuantityLimitException.add(
                     inventory.getAvailableQuantity(),
                     reservation.getQuantity()
@@ -287,14 +400,16 @@ public class StockReservationServiceImpl
             reservation.setStatus(finalStatus);
         }
 
+        // Cancel order after inventory restoration
         order.setStatus(OrderStatus.CANCELLED);
-        // Hibernate flushes all pending entity changes, including the order.
-        // @Version protects both Inventory and reservations.
+
+        // Flush all pending entity changes.
+        // @Version protects inventory and reservation updates.
         reservationRepository.flush();
     }
 
     // ==================================================
-    // SHARED LOOKUP
+    // 7. SHARED RESERVATION LOOKUP
     // ==================================================
 
     private List<StockReservation> getReservationsOrThrow(
@@ -306,6 +421,7 @@ public class StockReservationServiceImpl
                         .findByOrderIdOrderByIdAsc(orderId);
 
         if (reservations.isEmpty()) {
+
             throw new ReservationConflictException(
                     "No reservations found for order " + orderId
             );

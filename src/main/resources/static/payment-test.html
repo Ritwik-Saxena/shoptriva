@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>ShopTriva - Payment Test</title>
+
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f6f8;
+            padding: 40px;
+        }
+
+        .container {
+            max-width: 550px;
+            margin: auto;
+            background: white;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px #ddd;
+        }
+
+        input, textarea {
+            width: 100%;
+            padding: 10px;
+            margin: 8px 0 18px;
+            box-sizing: border-box;
+        }
+
+        button {
+            width: 100%;
+            padding: 14px;
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        pre {
+            background: #f1f5f9;
+            padding: 15px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <h1>ShopTriva</h1>
+
+    <h3>Razorpay Test Checkout</h3>
+
+    <label>Customer JWT Token</label>
+
+    <textarea id="token"
+              rows="4"
+              placeholder="Paste JWT access token"></textarea>
+
+    <label>ShopTriva Payment ID</label>
+
+    <input type="number"
+           id="paymentId"
+           value="1">
+
+    <button id="payButton" onclick="startPayment()">
+        Pay with Razorpay
+    </button>
+
+    <h3>Payment Result</h3>
+
+    <pre id="result">Waiting for payment...</pre>
+
+</div>
+
+<script>
+
+    const button = document.getElementById("payButton");
+
+    function showResult(data) {
+
+        document.getElementById("result").textContent =
+            JSON.stringify(data, null, 2);
+    }
+
+    async function startPayment() {
+
+        const token = document.getElementById("token")
+            .value.trim().replace(/^Bearer\s+/i, "");
+
+        const paymentId =
+            Number(document.getElementById("paymentId").value);
+
+        if (!token || paymentId <= 0) {
+
+            alert("Please enter JWT token and payment ID");
+
+            return;
+        }
+
+        button.disabled = true;
+
+        try {
+
+            // Retrieve trusted payment information from backend
+            const paymentResponse = await fetch(
+                `/api/payments/${paymentId}`,
+                {
+                    headers: {
+                        "Authorization": `Bearer ${token}`
+                    }
+                }
+            );
+
+            const payment = await paymentResponse.json();
+
+            if (!paymentResponse.ok) {
+
+                showResult(payment);
+
+                button.disabled = false;
+
+                return;
+            }
+
+            if (payment.paymentStatus !== "CREATED"
+                || payment.orderStatus !== "PENDING") {
+
+                showResult({
+                    message: "Payment is not eligible",
+                    payment: payment
+                });
+
+                button.disabled = false;
+
+                return;
+            }
+
+            // Restrict this test page to Razorpay Test Mode
+            if (!payment.keyId?.startsWith("rzp_test_")) {
+
+                throw new Error("Only test mode is supported");
+            }
+
+            const options = {
+
+                key: payment.keyId,
+
+                amount: payment.amountMinor,
+
+                currency: payment.currency,
+
+                name: "ShopTriva",
+
+                description: "Test Payment",
+
+                order_id: payment.providerOrderId,
+
+                handler: async function (response) {
+
+                    try {
+
+                        // Send Razorpay payment details to backend
+                        const verificationResponse = await fetch(
+                            "/api/payments/verify",
+                            {
+                                method: "POST",
+
+                                headers: {
+                                    "Content-Type": "application/json",
+                                    "Authorization": `Bearer ${token}`
+                                },
+
+                                body: JSON.stringify({
+
+                                    paymentId: payment.paymentId,
+
+                                    razorpayOrderId:
+                                    response.razorpay_order_id,
+
+                                    razorpayPaymentId:
+                                    response.razorpay_payment_id,
+
+                                    razorpaySignature:
+                                    response.razorpay_signature
+                                })
+                            }
+                        );
+
+                        const result =
+                            await verificationResponse.json();
+
+                        showResult(result);
+
+                    } catch (error) {
+
+                        showResult({
+                            message: error.message
+                        });
+
+                    } finally {
+
+                        button.disabled = false;
+                    }
+                },
+
+                modal: {
+                    ondismiss: function () {
+
+                        button.disabled = false;
+                    }
+                },
+
+                theme: {
+                    color: "#2563eb"
+                }
+            };
+
+            const razorpay = new Razorpay(options);
+
+            razorpay.on("payment.failed", function (response) {
+
+                showResult({
+                    status: "PAYMENT_FAILED",
+                    description: response.error.description
+                });
+            });
+
+            razorpay.open();
+
+        } catch (error) {
+
+            showResult({
+                message: error.message
+            });
+
+            button.disabled = false;
+        }
+    }
+
+</script>
+
+</body>
+
+</html>
