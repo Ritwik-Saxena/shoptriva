@@ -1,16 +1,23 @@
 package com.shoptriva.catalog.dto;
 
+import lombok.AllArgsConstructor;
 import lombok.Builder;
-import lombok.Value;
+import lombok.Data;
+import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 
-@Value
+@Data
 @Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class ProductSummaryResponse {
 
-    Long id;
-    String name;
-    BigDecimal price;
-    String categoryName;
+    private Long id;
+
+    private String name;
+
+    private BigDecimal price;
+
+    private String categoryName;
 }
