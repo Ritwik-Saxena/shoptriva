@@ -18,7 +18,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-
+import com.shoptriva.common.outbox.service.OutboxService;
 import java.time.Instant;
 import java.util.Set;
 
@@ -32,6 +32,7 @@ public class PaymentTransactionService {
     private final StockReservationRepository reservationRepository;
     private final StockReservationService reservationService;
     private final PaymentProperties properties;
+    private final OutboxService outboxService;
 
     // Sessions that must not be replaced blindly
     private static final Set<PaymentStatus> ACTIVE_STATUSES =
@@ -341,7 +342,18 @@ public class PaymentTransactionService {
 
         order.setStatus(OrderStatus.CONFIRMED);
 
-        // All local changes commit atomically
+// Persist domain event in the same transaction
+        outboxService.recordOrderConfirmed(
+                order,
+                payment
+        );
+
+// All local changes commit atomically:
+// 1. Payment completion
+// 2. Order confirmation
+// 3. Stock reservation commitment
+// 4. Outbox event persistence
+
         return toResponse(payment);
     }
 

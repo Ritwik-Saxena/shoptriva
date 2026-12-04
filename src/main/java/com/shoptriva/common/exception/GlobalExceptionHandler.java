@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import java.time.LocalDateTime;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -29,6 +30,39 @@ public class GlobalExceptionHandler {
                 HttpStatus.NOT_FOUND,
                 "PRODUCT_NOT_FOUND",
                 ex.getMessage(),
+                request.getRequestURI()
+        );
+    }
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiErrorResponse>
+    handleResponseStatusException(
+
+            ResponseStatusException ex,
+
+            HttpServletRequest request
+    ) {
+
+        HttpStatus status =
+                HttpStatus.resolve(
+                        ex.getStatusCode().value()
+                );
+
+        if (status == null) {
+
+            status =
+                    HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+
+        return buildResponse(
+
+                status,
+
+                status.name(),
+
+                ex.getReason() != null
+                        ? ex.getReason()
+                        : status.getReasonPhrase(),
+
                 request.getRequestURI()
         );
     }
@@ -94,6 +128,26 @@ public class GlobalExceptionHandler {
                 HttpStatus.BAD_REQUEST,
                 "VALIDATION_ERROR",
                 message,
+                request.getRequestURI()
+        );
+    }
+    @ExceptionHandler(NotificationNotFoundException.class)
+    public ResponseEntity<ApiErrorResponse>
+    handleNotificationNotFound(
+
+            NotificationNotFoundException ex,
+
+            HttpServletRequest request
+    ) {
+
+        return buildResponse(
+
+                HttpStatus.NOT_FOUND,
+
+                "NOTIFICATION_NOT_FOUND",
+
+                ex.getMessage(),
+
                 request.getRequestURI()
         );
     }

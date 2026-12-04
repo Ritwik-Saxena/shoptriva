@@ -13,6 +13,7 @@ import com.shoptriva.payment.entity.*;
 import com.shoptriva.payment.gateway.PaymentGateway;
 import com.shoptriva.payment.repository.PaymentAttemptRepository;
 import com.shoptriva.payment.repository.PaymentRepository;
+import com.shoptriva.common.outbox.service.OutboxService;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +52,9 @@ class PaymentTransactionServiceTest {
 
     @Mock
     private PaymentProperties properties;
+
+    @Mock
+    private OutboxService outboxService;
 
     @InjectMocks
     private PaymentTransactionService service;
@@ -125,6 +129,13 @@ class PaymentTransactionServiceTest {
                 OrderStatus.CONFIRMED
         );
 
+        // Verify transactional outbox event creation
+        verify(outboxService, times(1))
+                .recordOrderConfirmed(
+                        order,
+                        payment
+                );
+
         // Verify captured payment attempt
         ArgumentCaptor<PaymentAttempt> captor =
                 ArgumentCaptor.forClass(PaymentAttempt.class);
@@ -142,6 +153,22 @@ class PaymentTransactionServiceTest {
                 GATEWAY_PAYMENT_ID,
                 captor.getValue().getProviderPaymentId()
         );
+
+        // Ensure confirmation happens before event creation
+        var inOrder = inOrder(
+                payment,
+                order,
+                outboxService
+        );
+
+        inOrder.verify(payment)
+                .setStatus(PaymentStatus.COMPLETED);
+
+        inOrder.verify(order)
+                .setStatus(OrderStatus.CONFIRMED);
+
+        inOrder.verify(outboxService)
+                .recordOrderConfirmed(order, payment);
     }
 
     // ==========================================
@@ -197,6 +224,8 @@ class PaymentTransactionServiceTest {
 
         verify(order, never())
                 .setStatus(any(OrderStatus.class));
+        // Duplicate capture must not generate another event
+        verifyNoInteractions(outboxService);
     }
 
     // ==========================================
@@ -343,6 +372,8 @@ class PaymentTransactionServiceTest {
 
         verify(payment, never())
                 .setStatus(any(PaymentStatus.class));
+        // Duplicate capture must not generate another event
+        verifyNoInteractions(outboxService);
     }
 
     // ==========================================
@@ -390,6 +421,8 @@ class PaymentTransactionServiceTest {
 
         verify(order, never())
                 .setStatus(any(OrderStatus.class));
+        // Duplicate capture must not generate another event
+        verifyNoInteractions(outboxService);
     }
 
     // ==========================================
@@ -432,6 +465,8 @@ class PaymentTransactionServiceTest {
         verifyNoInteractions(reservationService);
 
         verifyNoInteractions(attemptRepository);
+        // Duplicate capture must not generate another event
+        verifyNoInteractions(outboxService);
     }
 
     // ==========================================
@@ -510,6 +545,8 @@ class PaymentTransactionServiceTest {
                 .setStatus(PaymentStatus.REFUND_REQUIRED);
 
         verifyNoInteractions(reservationService);
+        // Duplicate capture must not generate another event
+        verifyNoInteractions(outboxService);
     }
 
     // ==========================================
@@ -611,5 +648,7 @@ class PaymentTransactionServiceTest {
 
         verify(order, never())
                 .setStatus(any(OrderStatus.class));
+        // Duplicate capture must not generate another event
+        verifyNoInteractions(outboxService);
     }
 }

@@ -240,6 +240,40 @@ public class SecurityConfig {
                                         "/api/webhooks",
                                         "/api/webhooks/**"
                                 ).denyAll()
+                                // =====================================
+// CUSTOMER - NOTIFICATIONS
+// =====================================
+
+// Retrieve notifications and unread count
+                                .requestMatchers(
+
+                                        HttpMethod.GET,
+
+                                        "/api/notifications",
+
+                                        "/api/notifications/unread-count"
+
+                                ).hasRole("CUSTOMER")
+
+// Mark notifications as read
+                                .requestMatchers(
+
+                                        HttpMethod.PATCH,
+
+                                        "/api/notifications/{notificationId}/read",
+
+                                        "/api/notifications/read-all"
+
+                                ).hasRole("CUSTOMER")
+
+// Reject unsupported notification operations
+                                .requestMatchers(
+
+                                        "/api/notifications",
+
+                                        "/api/notifications/**"
+
+                                ).denyAll()
 
                         // =====================================
                         // FALLBACK - AUTHENTICATED USERS
